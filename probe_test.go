@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/orcaman/writerseeker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -213,6 +214,91 @@ func TestProbeWithFMP4SeveralTrafs(t *testing.T) {
 		assert.Equal(t, e.sampleCount, info.Segments[i].SampleCount)
 		assert.Equal(t, e.duration, info.Segments[i].Duration)
 		assert.Equal(t, e.size, info.Segments[i].Size)
+	}
+}
+
+func TestProbeWithFMP4SeveralTruns(t *testing.T) {
+	tfhd := &Tfhd{
+		FullBox:               FullBox{Flags: [3]byte{0x00, 0x00, TfhdDefaultSampleDurationPresent | TfhdDefaultSampleSizePresent}},
+		TrackID:               1,
+		DefaultSampleDuration: 500,
+		DefaultSampleSize:     7,
+	}
+	// duration, size and composition time offset
+	full := &Trun{
+		FullBox:     FullBox{Flags: [3]byte{0x00, 0x0b, 0x00}},
+		SampleCount: 2,
+		Entries: []TrunEntry{
+			{SampleDuration: 1000, SampleSize: 10, SampleCompositionTimeOffsetV0: 3000},
+			{SampleDuration: 1000, SampleSize: 20, SampleCompositionTimeOffsetV0: 3000},
+		},
+	}
+	// data offset and first sample flags only, the rest comes from tfhd
+	defaults := &Trun{
+		FullBox:          FullBox{Flags: [3]byte{0x00, 0x00, 0x05}},
+		SampleCount:      3,
+		FirstSampleFlags: 0x02000000,
+		Entries:          make([]TrunEntry, 3),
+	}
+	// size and negative composition time offset
+	negative := &Trun{
+		FullBox:     FullBox{Version: 1, Flags: [3]byte{0x00, 0x0a, 0x00}},
+		SampleCount: 2,
+		Entries: []TrunEntry{
+			{SampleSize: 100, SampleCompositionTimeOffsetV1: -1800},
+			{SampleSize: 200, SampleCompositionTimeOffsetV1: 0},
+		},
+	}
+	empty := &Trun{}
+
+	testCases := []struct {
+		name                  string
+		truns                 []*Trun
+		sampleCount           uint32
+		duration              uint32
+		compositionTimeOffset int32
+		size                  uint32
+	}{
+		{"no trun", nil, 0, 0, 0, 0},
+		{"one trun", []*Trun{full}, 2, 2000, 3000, 30},
+		{"one trun with defaults", []*Trun{defaults}, 3, 1500, 0, 21},
+		{"two truns", []*Trun{full, defaults}, 5, 3500, 2000, 51},
+		{"three truns", []*Trun{full, defaults, negative}, 7, 4500, 1700, 351},
+		{"empty truns", []*Trun{empty, full, empty}, 2, 2000, 3000, 30},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := &writerseeker.WriterSeeker{}
+			w := NewWriter(ws)
+			writeBox := func(box IImmutableBox) {
+				_, err := w.StartBox(&BoxInfo{Type: box.GetType()})
+				require.NoError(t, err)
+				_, err = Marshal(w, box, Context{})
+				require.NoError(t, err)
+				_, err = w.EndBox()
+				require.NoError(t, err)
+			}
+			_, err := w.StartBox(&BoxInfo{Type: BoxTypeMoof()})
+			require.NoError(t, err)
+			_, err = w.StartBox(&BoxInfo{Type: BoxTypeTraf()})
+			require.NoError(t, err)
+			writeBox(tfhd)
+			for _, trun := range tc.truns {
+				writeBox(trun)
+			}
+			_, err = w.EndBox()
+			require.NoError(t, err)
+			_, err = w.EndBox()
+			require.NoError(t, err)
+
+			info, err := Probe(ws.BytesReader())
+			require.NoError(t, err)
+			require.Len(t, info.Segments, 1)
+			assert.Equal(t, tc.sampleCount, info.Segments[0].SampleCount)
+			assert.Equal(t, tc.duration, info.Segments[0].Duration)
+			assert.Equal(t, tc.compositionTimeOffset, info.Segments[0].CompositionTimeOffset)
+			assert.Equal(t, tc.size, info.Segments[0].Size)
+		})
 	}
 }
 
