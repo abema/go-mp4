@@ -530,7 +530,7 @@ func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
 
 	var tfhd *Tfhd
 	var tfdt *Tfdt
-	var trun *Trun
+	var truns []*Trun
 
 	segment := &Segment{}
 	for _, bip := range bips {
@@ -540,7 +540,7 @@ func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
 		case BoxTypeTfdt():
 			tfdt = bip.Payload.(*Tfdt)
 		case BoxTypeTrun():
-			trun = bip.Payload.(*Trun)
+			truns = append(truns, bip.Payload.(*Trun))
 		}
 	}
 
@@ -558,37 +558,28 @@ func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
 		}
 	}
 
-	if trun != nil {
-		segment.SampleCount = trun.SampleCount
-
-		if trun.CheckFlag(0x000100) {
-			segment.Duration = 0
-			for ei := range trun.Entries {
-				segment.Duration += trun.Entries[ei].SampleDuration
-			}
-		} else {
-			segment.Duration = tfhd.DefaultSampleDuration * segment.SampleCount
-		}
+	var hasSample bool
+	for _, trun := range truns {
+		segment.SampleCount += trun.SampleCount
 
 		if trun.CheckFlag(0x000200) {
-			segment.Size = 0
 			for ei := range trun.Entries {
 				segment.Size += trun.Entries[ei].SampleSize
 			}
 		} else {
-			segment.Size = tfhd.DefaultSampleSize * segment.SampleCount
+			segment.Size += tfhd.DefaultSampleSize * trun.SampleCount
 		}
 
-		var duration uint32
 		for ei := range trun.Entries {
-			offset := int32(duration) + int32(trun.GetSampleCompositionTimeOffset(ei))
-			if ei == 0 || offset < segment.CompositionTimeOffset {
+			offset := int32(segment.Duration) + int32(trun.GetSampleCompositionTimeOffset(ei))
+			if !hasSample || offset < segment.CompositionTimeOffset {
 				segment.CompositionTimeOffset = offset
+				hasSample = true
 			}
 			if trun.CheckFlag(0x000100) {
-				duration += trun.Entries[ei].SampleDuration
+				segment.Duration += trun.Entries[ei].SampleDuration
 			} else {
-				duration += tfhd.DefaultSampleDuration
+				segment.Duration += tfhd.DefaultSampleDuration
 			}
 		}
 	}
