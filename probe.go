@@ -227,7 +227,7 @@ func probeTrak(r io.ReadSeeker, bi *BoxInfo) (*Track, error) {
 	var tkhd *Tkhd
 	var elst *Elst
 	var mdhd *Mdhd
-	var avc1 *VisualSampleEntry
+	var visualSampleEntry, avcSampleEntry *VisualSampleEntry
 	var avcC *AVCDecoderConfiguration
 	var audioSampleEntry *AudioSampleEntry
 	var esds *Esds
@@ -247,12 +247,14 @@ func probeTrak(r io.ReadSeeker, bi *BoxInfo) (*Track, error) {
 			mdhd = bip.Payload.(*Mdhd)
 		case BoxTypeAvc1():
 			track.Codec = CodecAVC1
-			avc1 = bip.Payload.(*VisualSampleEntry)
+			visualSampleEntry = bip.Payload.(*VisualSampleEntry)
 		case BoxTypeAvcC():
 			avcC = bip.Payload.(*AVCDecoderConfiguration)
+			avcSampleEntry = visualSampleEntry
 		case BoxTypeEncv():
 			track.Codec = CodecAVC1
 			track.Encrypted = true
+			visualSampleEntry = bip.Payload.(*VisualSampleEntry)
 		case BoxTypeMp4a():
 			track.Codec = CodecMP4A
 			audioSampleEntry = bip.Payload.(*AudioSampleEntry)
@@ -299,15 +301,15 @@ func probeTrak(r io.ReadSeeker, bi *BoxInfo) (*Track, error) {
 	track.Timescale = mdhd.Timescale
 	track.Duration = mdhd.GetDuration()
 
-	if avc1 != nil && avcC != nil {
+	if avcSampleEntry != nil && avcC != nil {
 		track.AVC = &AVCDecConfigInfo{
 			ConfigurationVersion: avcC.ConfigurationVersion,
 			Profile:              avcC.Profile,
 			ProfileCompatibility: avcC.ProfileCompatibility,
 			Level:                avcC.Level,
 			LengthSize:           uint16(avcC.LengthSizeMinusOne) + 1,
-			Width:                avc1.Width,
-			Height:               avc1.Height,
+			Width:                avcSampleEntry.Width,
+			Height:               avcSampleEntry.Height,
 		}
 	}
 
@@ -618,7 +620,7 @@ func probeTraf(r io.ReadSeeker, bi *BoxInfo, trexs map[uint32]*Trex) (*Segment, 
 }
 
 func FindIDRFrames(r io.ReadSeeker, trackInfo *TrackInfo) ([]int, error) {
-	if trackInfo.AVC == nil {
+	if trackInfo.AVC == nil || trackInfo.Encrypted {
 		return nil, nil
 	}
 	lengthSize := uint32(trackInfo.AVC.LengthSize)

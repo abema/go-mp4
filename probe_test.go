@@ -1,6 +1,7 @@
 package mp4
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"testing"
@@ -95,6 +96,21 @@ func TestProbeConstantSampleSize(t *testing.T) {
 	assert.Equal(t, uint32(5), info.Tracks[0].Chunks[0].SamplesPerChunk)
 }
 
+func TestFindIDRFramesEncrypted(t *testing.T) {
+	b, err := os.ReadFile("./testdata/sample.mp4")
+	require.NoError(t, err)
+	r := bytes.NewReader(bytes.ReplaceAll(b, []byte("avc1"), []byte("encv")))
+
+	info, err := Probe(r)
+	require.NoError(t, err)
+	require.True(t, info.Tracks[0].Encrypted)
+	require.NotNil(t, info.Tracks[0].AVC)
+
+	idxs, err := FindIDRFrames(r, info.Tracks[0])
+	require.NoError(t, err)
+	assert.Empty(t, idxs)
+}
+
 func TestProbeEncryptedVideo(t *testing.T) {
 	f, err := os.Open("./testdata/sample_init.encv.mp4")
 	require.NoError(t, err)
@@ -108,6 +124,14 @@ func TestProbeEncryptedVideo(t *testing.T) {
 	assert.Equal(t, uint32(1), info.Tracks[0].TrackID)
 	assert.Equal(t, CodecAVC1, info.Tracks[0].Codec)
 	assert.True(t, info.Tracks[0].Encrypted)
+	require.NotNil(t, info.Tracks[0].AVC)
+	assert.Equal(t, uint8(0x1), info.Tracks[0].AVC.ConfigurationVersion)
+	assert.Equal(t, uint8(0x4d), info.Tracks[0].AVC.Profile)
+	assert.Equal(t, uint8(0x40), info.Tracks[0].AVC.ProfileCompatibility)
+	assert.Equal(t, uint8(0x1f), info.Tracks[0].AVC.Level)
+	assert.Equal(t, uint16(0x04), info.Tracks[0].AVC.LengthSize)
+	assert.Equal(t, uint16(1280), info.Tracks[0].AVC.Width)
+	assert.Equal(t, uint16(720), info.Tracks[0].AVC.Height)
 
 	assert.Equal(t, uint32(2), info.Tracks[1].TrackID)
 	assert.Equal(t, CodecMP4A, info.Tracks[1].Codec)
