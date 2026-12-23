@@ -503,10 +503,12 @@ func TestDetectAACProfile(t *testing.T) {
 					{Tag: DecoderConfigDescrTag, DecoderConfigDescriptor: &DecoderConfigDescriptor{ObjectTypeIndication: 0x40}},
 					{Tag: DecSpecificInfoTag, Data: []byte{
 						// audio-object-type=0x2 (5bits), sample-frequency-index (4bits),
-						// channel config (4bits), sync-extension-type=0x2b7 (11bits),
-						0x10, 0x02, 0xb7,
-						// audio-object-type=0x5 (5bits), sbr=1 (1bit), sfi=0x0 (4bits), padding (6bits)
-						0x2c, 0x00,
+						// channel config (4bits), GASpecificConfig (3bits),
+						0x10, 0x00,
+						// sync-extension-type=0x2b7 (11bits), audio-object-type=0x5 (5bits),
+						0x56, 0xe5,
+						// sbr=1 (1bit), sfi=0x0 (4bits), padding (3bits)
+						0x80,
 					}},
 				},
 			},
@@ -520,11 +522,13 @@ func TestDetectAACProfile(t *testing.T) {
 					{Tag: DecoderConfigDescrTag, DecoderConfigDescriptor: &DecoderConfigDescriptor{ObjectTypeIndication: 0x40}},
 					{Tag: DecSpecificInfoTag, Data: []byte{
 						// audio-object-type=0x2 (5bits), sample-frequency-index (4bits),
-						// channel config (4bits), sync-extension-type=0x2b7 (11bits),
-						0x10, 0x02, 0xb7,
-						// audio-object-type=0x5 (5bits), sbr=1 (1bit), sfi=0xf (4bits), ext (24bits),
-						// sync-extension-type=0x548 (11bits), ps=1 (1bit), padding (2bits)
-						0x2f, 0xc0, 0x00, 0x00, 0x2a, 0x44,
+						// channel config (4bits), GASpecificConfig (3bits),
+						0x10, 0x00,
+						// sync-extension-type=0x2b7 (11bits), audio-object-type=0x5 (5bits),
+						0x56, 0xe5,
+						// sbr=1 (1bit), sfi=0xf (4bits), ext (24bits),
+						// sync-extension-type=0x548 (11bits), ps=1 (1bit), padding (7bits)
+						0xf8, 0x00, 0x00, 0x05, 0x48, 0x80,
 					}},
 				},
 			},
@@ -538,16 +542,40 @@ func TestDetectAACProfile(t *testing.T) {
 					{Tag: DecoderConfigDescrTag, DecoderConfigDescriptor: &DecoderConfigDescriptor{ObjectTypeIndication: 0x40}},
 					{Tag: DecSpecificInfoTag, Data: []byte{
 						// audio-object-type=0x2 (5bits), sample-frequency-index (4bits),
-						// channel config (4bits), sync-extension-type=0x2b7 (11bits),
-						0x10, 0x02, 0xb7,
-						// audio-object-type=0x5 (5bits), sbr=1 (1bit), sfi=0xf (4bits), ext (24bits),
-						// sync-extension-type=0x548 (11bits), ps=1 (1bit), padding (2bits)
-						0x2f, 0xc0, 0x00, 0x00, 0x2a, 0x40,
+						// channel config (4bits), GASpecificConfig (3bits),
+						0x10, 0x00,
+						// sync-extension-type=0x2b7 (11bits), audio-object-type=0x5 (5bits),
+						0x56, 0xe5,
+						// sbr=1 (1bit), sfi=0xf (4bits), ext (24bits),
+						// sync-extension-type=0x548 (11bits), ps=0 (1bit), padding (7bits)
+						0xf8, 0x00, 0x00, 0x05, 0x48, 0x00,
 					}},
 				},
 			},
 			expectedOTI:    0x40,
 			expectedAudOTI: 5,
+		},
+		{
+			name: "40.5 written by afconvert -d aach",
+			esds: &Esds{
+				Descriptors: []Descriptor{
+					{Tag: DecoderConfigDescrTag, DecoderConfigDescriptor: &DecoderConfigDescriptor{ObjectTypeIndication: 0x40}},
+					{Tag: DecSpecificInfoTag, Data: []byte{0x13, 0x90, 0x56, 0xe5, 0xa0}},
+				},
+			},
+			expectedOTI:    0x40,
+			expectedAudOTI: 5,
+		},
+		{
+			name: "40.29 written by afconvert -d aacp",
+			esds: &Esds{
+				Descriptors: []Descriptor{
+					{Tag: DecoderConfigDescrTag, DecoderConfigDescriptor: &DecoderConfigDescriptor{ObjectTypeIndication: 0x40}},
+					{Tag: DecSpecificInfoTag, Data: []byte{0x13, 0x88, 0x56, 0xe5, 0xa5, 0x48, 0x80}},
+				},
+			},
+			expectedOTI:    0x40,
+			expectedAudOTI: 29,
 		},
 		{
 			name: "40.2 sample-frequency-index=0xf",

@@ -431,21 +431,23 @@ func detectAACProfile(esds *Esds) (oti, audOTI uint8, err error) {
 		remaining -= 24
 	}
 
-	if audioObjectType == 2 && remaining >= 20 {
-		if _, err = r.ReadBits(4); err != nil {
+	if audioObjectType == 2 && remaining >= 24 {
+		// channel configuration (4bits), GASpecificConfig (3bits)
+		if _, err = r.ReadBits(7); err != nil {
 			return 0, 0, err
 		}
-		remaining -= 4
+		remaining -= 7
 		syncExtensionType, err := r.ReadBits(11)
 		if err != nil {
 			return 0, 0, err
 		}
 		remaining -= 11
 		if syncExtensionType[0] == 0x2 && syncExtensionType[1] == 0xb7 {
-			extAudioObjectType, _, err := getAudioObjectType(r)
+			extAudioObjectType, read, err := getAudioObjectType(r)
 			if err != nil {
 				return 0, 0, err
 			}
+			remaining -= read
 			if extAudioObjectType == 5 || extAudioObjectType == 22 {
 				sbr, err := r.ReadBits(1)
 				if err != nil {
