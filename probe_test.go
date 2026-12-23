@@ -1,6 +1,7 @@
 package mp4
 
 import (
+	"io"
 	"os"
 	"testing"
 
@@ -268,30 +269,7 @@ func TestProbeWithFMP4SeveralTruns(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ws := &writerseeker.WriterSeeker{}
-			w := NewWriter(ws)
-			writeBox := func(box IImmutableBox) {
-				_, err := w.StartBox(&BoxInfo{Type: box.GetType()})
-				require.NoError(t, err)
-				_, err = Marshal(w, box, Context{})
-				require.NoError(t, err)
-				_, err = w.EndBox()
-				require.NoError(t, err)
-			}
-			_, err := w.StartBox(&BoxInfo{Type: BoxTypeMoof()})
-			require.NoError(t, err)
-			_, err = w.StartBox(&BoxInfo{Type: BoxTypeTraf()})
-			require.NoError(t, err)
-			writeBox(tfhd)
-			for _, trun := range tc.truns {
-				writeBox(trun)
-			}
-			_, err = w.EndBox()
-			require.NoError(t, err)
-			_, err = w.EndBox()
-			require.NoError(t, err)
-
-			info, err := Probe(ws.BytesReader())
+			info, err := Probe(buildFragment(t, nil, tfhd, tc.truns))
 			require.NoError(t, err)
 			require.Len(t, info.Segments, 1)
 			assert.Equal(t, tc.sampleCount, info.Segments[0].SampleCount)
@@ -300,6 +278,151 @@ func TestProbeWithFMP4SeveralTruns(t *testing.T) {
 			assert.Equal(t, tc.size, info.Segments[0].Size)
 		})
 	}
+}
+
+func TestProbeWithFMP4TrexDefaults(t *testing.T) {
+	trex := &Trex{
+		TrackID:               1,
+		DefaultSampleDuration: 1000,
+		DefaultSampleSize:     10,
+	}
+	// neither duration nor size per sample
+	trun := &Trun{
+		SampleCount: 3,
+		Entries:     make([]TrunEntry, 3),
+	}
+
+	testCases := []struct {
+		name                  string
+		trexs                 []*Trex
+		tfhd                  *Tfhd
+		defaultSampleDuration uint32
+		duration              uint64
+		size                  uint64
+	}{
+		{
+			name:                  "trex defaults",
+			trexs:                 []*Trex{trex},
+			tfhd:                  &Tfhd{TrackID: 1},
+			defaultSampleDuration: 1000,
+			duration:              3000,
+			size:                  30,
+		},
+		{
+			name:  "trex of another track",
+			trexs: []*Trex{{TrackID: 2, DefaultSampleDuration: 1000, DefaultSampleSize: 10}},
+			tfhd:  &Tfhd{TrackID: 1},
+		},
+		{
+			name:  "tfhd overrides duration",
+			trexs: []*Trex{trex},
+			tfhd: &Tfhd{
+				FullBox:               FullBox{Flags: [3]byte{0x00, 0x00, TfhdDefaultSampleDurationPresent}},
+				TrackID:               1,
+				DefaultSampleDuration: 500,
+			},
+			defaultSampleDuration: 500,
+			duration:              1500,
+			size:                  30,
+		},
+		{
+			name:  "tfhd overrides size",
+			trexs: []*Trex{trex},
+			tfhd: &Tfhd{
+				FullBox:           FullBox{Flags: [3]byte{0x00, 0x00, TfhdDefaultSampleSizePresent}},
+				TrackID:           1,
+				DefaultSampleSize: 7,
+			},
+			defaultSampleDuration: 1000,
+			duration:              3000,
+			size:                  21,
+		},
+		{
+			name: "no trex",
+			tfhd: &Tfhd{TrackID: 1},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			info, err := Probe(buildFragment(t, tc.trexs, tc.tfhd, []*Trun{trun}))
+			require.NoError(t, err)
+			require.Len(t, info.Segments, 1)
+			assert.Equal(t, tc.defaultSampleDuration, info.Segments[0].DefaultSampleDuration)
+			assert.Equal(t, uint32(3), info.Segments[0].SampleCount)
+			assert.Equal(t, tc.duration, info.Segments[0].Duration)
+			assert.Equal(t, tc.size, info.Segments[0].Size)
+		})
+	}
+}
+
+func TestProbeWithFMP4LargeSegment(t *testing.T) {
+	tfhd := &Tfhd{
+		FullBox:               FullBox{Flags: [3]byte{0x00, 0x00, TfhdDefaultSampleDurationPresent | TfhdDefaultSampleSizePresent}},
+		TrackID:               1,
+		DefaultSampleDuration: 0x80000000,
+		DefaultSampleSize:     0x80000000,
+	}
+	// duration, size and composition time offset
+	trun := &Trun{
+		FullBox:     FullBox{Flags: [3]byte{0x00, 0x0b, 0x00}},
+		SampleCount: 2,
+		Entries: []TrunEntry{
+			{SampleDuration: 0xffffffff, SampleSize: 0xffffffff, SampleCompositionTimeOffsetV0: 0x80000000},
+			{SampleDuration: 0xffffffff, SampleSize: 0xffffffff, SampleCompositionTimeOffsetV0: 0x80000000},
+		},
+	}
+	// durations and sizes from tfhd
+	defaults := &Trun{
+		SampleCount: 3,
+		Entries:     make([]TrunEntry, 3),
+	}
+
+	info, err := Probe(buildFragment(t, nil, tfhd, []*Trun{trun, defaults}))
+	require.NoError(t, err)
+	require.Len(t, info.Segments, 1)
+	assert.Equal(t, uint32(5), info.Segments[0].SampleCount)
+	assert.Equal(t, uint64(0x1fffffffe+3*0x80000000), info.Segments[0].Duration)
+	assert.Equal(t, int64(0x80000000), info.Segments[0].CompositionTimeOffset)
+	assert.Equal(t, uint64(0x1fffffffe+3*0x80000000), info.Segments[0].Size)
+}
+
+// buildFragment writes a moov box with the trex boxes, if any, and a moof box
+// with a single traf box.
+func buildFragment(t *testing.T, trexs []*Trex, tfhd *Tfhd, truns []*Trun) io.ReadSeeker {
+	ws := &writerseeker.WriterSeeker{}
+	w := NewWriter(ws)
+	startBox := func(boxType BoxType) {
+		_, err := w.StartBox(&BoxInfo{Type: boxType})
+		require.NoError(t, err)
+	}
+	endBox := func() {
+		_, err := w.EndBox()
+		require.NoError(t, err)
+	}
+	writeBox := func(box IImmutableBox) {
+		startBox(box.GetType())
+		_, err := Marshal(w, box, Context{})
+		require.NoError(t, err)
+		endBox()
+	}
+	if len(trexs) != 0 {
+		startBox(BoxTypeMoov())
+		startBox(BoxTypeMvex())
+		for _, trex := range trexs {
+			writeBox(trex)
+		}
+		endBox()
+		endBox()
+	}
+	startBox(BoxTypeMoof())
+	startBox(BoxTypeTraf())
+	writeBox(tfhd)
+	for _, trun := range truns {
+		writeBox(trun)
+	}
+	endBox()
+	endBox()
+	return ws.BytesReader()
 }
 
 func TestProbeFra(t *testing.T) {

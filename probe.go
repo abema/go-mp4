@@ -113,6 +113,7 @@ func Probe(r io.ReadSeeker) (*ProbeInfo, error) {
 		{BoxTypeMoov()},
 		{BoxTypeMoov(), BoxTypeMvhd()},
 		{BoxTypeMoov(), BoxTypeTrak()},
+		{BoxTypeMoov(), BoxTypeMvex(), BoxTypeTrex()},
 		{BoxTypeMoof()},
 		{BoxTypeMdat()},
 	})
@@ -120,6 +121,7 @@ func Probe(r io.ReadSeeker) (*ProbeInfo, error) {
 		return nil, err
 	}
 	var mdatAppeared bool
+	trexs := make(map[uint32]*Trex)
 	for _, bi := range bis {
 		switch bi.Type {
 		case BoxTypeFtyp():
@@ -164,8 +166,20 @@ func Probe(r io.ReadSeeker) (*ProbeInfo, error) {
 				return nil, err
 			}
 			probeInfo.Tracks = append(probeInfo.Tracks, track)
+		case BoxTypeTrex():
+			var trex Trex
+			if _, err := bi.SeekToPayload(r); err != nil {
+				return nil, err
+			}
+			if err := checkPayloadSize(r, bi); err != nil {
+				return nil, err
+			}
+			if _, err := Unmarshal(r, bi.Size-bi.HeaderSize, &trex, bi.Context); err != nil {
+				return nil, err
+			}
+			trexs[trex.TrackID] = &trex
 		case BoxTypeMoof():
-			segments, err := probeMoof(r, bi)
+			segments, err := probeMoof(r, bi, trexs)
 			if err != nil {
 				return nil, err
 			}
@@ -500,7 +514,9 @@ func getAudioObjectType(r bitio.Reader) (byte, int, error) {
 }
 
 // probeMoof returns a segment for each track fragment of the moof box.
-func probeMoof(r io.ReadSeeker, bi *BoxInfo) ([]*Segment, error) {
+// trexs holds the trex boxes of the moov box by track ID, whose defaults apply
+// when neither tfhd nor trun carry the value.
+func probeMoof(r io.ReadSeeker, bi *BoxInfo, trexs map[uint32]*Trex) ([]*Segment, error) {
 	trafs, err := ExtractBox(r, bi, BoxPath{BoxTypeTraf()})
 	if err != nil {
 		return nil, err
@@ -508,7 +524,7 @@ func probeMoof(r io.ReadSeeker, bi *BoxInfo) ([]*Segment, error) {
 
 	segments := make([]*Segment, 0, len(trafs))
 	for _, traf := range trafs {
-		segment, err := probeTraf(r, traf)
+		segment, err := probeTraf(r, traf, trexs)
 		if err != nil {
 			return nil, err
 		}
@@ -518,7 +534,7 @@ func probeMoof(r io.ReadSeeker, bi *BoxInfo) ([]*Segment, error) {
 	return segments, nil
 }
 
-func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
+func probeTraf(r io.ReadSeeker, bi *BoxInfo, trexs map[uint32]*Trex) (*Segment, error) {
 	bips, err := ExtractBoxesWithPayload(r, bi, []BoxPath{
 		{BoxTypeTfhd()},
 		{BoxTypeTfdt()},
@@ -548,7 +564,19 @@ func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
 		return nil, errors.New("tfhd not found")
 	}
 	segment.TrackID = tfhd.TrackID
-	segment.DefaultSampleDuration = tfhd.DefaultSampleDuration
+
+	var defaultSampleDuration, defaultSampleSize uint32
+	if trex := trexs[tfhd.TrackID]; trex != nil {
+		defaultSampleDuration = trex.DefaultSampleDuration
+		defaultSampleSize = trex.DefaultSampleSize
+	}
+	if tfhd.CheckFlag(TfhdDefaultSampleDurationPresent) {
+		defaultSampleDuration = tfhd.DefaultSampleDuration
+	}
+	if tfhd.CheckFlag(TfhdDefaultSampleSizePresent) {
+		defaultSampleSize = tfhd.DefaultSampleSize
+	}
+	segment.DefaultSampleDuration = defaultSampleDuration
 
 	if tfdt != nil {
 		if tfdt.Version == 0 {
