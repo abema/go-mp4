@@ -97,9 +97,9 @@ type Segment struct {
 	BaseMediaDecodeTime   uint64
 	DefaultSampleDuration uint32
 	SampleCount           uint32
-	Duration              uint32
-	CompositionTimeOffset int32
-	Size                  uint32
+	Duration              uint64
+	CompositionTimeOffset int64
+	Size                  uint64
 }
 
 // Probe probes MP4 file
@@ -113,6 +113,7 @@ func Probe(r io.ReadSeeker) (*ProbeInfo, error) {
 		{BoxTypeMoov()},
 		{BoxTypeMoov(), BoxTypeMvhd()},
 		{BoxTypeMoov(), BoxTypeTrak()},
+		{BoxTypeMoov(), BoxTypeMvex(), BoxTypeTrex()},
 		{BoxTypeMoof()},
 		{BoxTypeMdat()},
 	})
@@ -120,6 +121,7 @@ func Probe(r io.ReadSeeker) (*ProbeInfo, error) {
 		return nil, err
 	}
 	var mdatAppeared bool
+	trexs := make(map[uint32]*Trex)
 	for _, bi := range bis {
 		switch bi.Type {
 		case BoxTypeFtyp():
@@ -164,8 +166,20 @@ func Probe(r io.ReadSeeker) (*ProbeInfo, error) {
 				return nil, err
 			}
 			probeInfo.Tracks = append(probeInfo.Tracks, track)
+		case BoxTypeTrex():
+			var trex Trex
+			if _, err := bi.SeekToPayload(r); err != nil {
+				return nil, err
+			}
+			if err := checkPayloadSize(r, bi); err != nil {
+				return nil, err
+			}
+			if _, err := Unmarshal(r, bi.Size-bi.HeaderSize, &trex, bi.Context); err != nil {
+				return nil, err
+			}
+			trexs[trex.TrackID] = &trex
 		case BoxTypeMoof():
-			segments, err := probeMoof(r, bi)
+			segments, err := probeMoof(r, bi, trexs)
 			if err != nil {
 				return nil, err
 			}
@@ -500,7 +514,9 @@ func getAudioObjectType(r bitio.Reader) (byte, int, error) {
 }
 
 // probeMoof returns a segment for each track fragment of the moof box.
-func probeMoof(r io.ReadSeeker, bi *BoxInfo) ([]*Segment, error) {
+// trexs holds the trex boxes of the moov box by track ID, whose defaults apply
+// when neither tfhd nor trun carry the value.
+func probeMoof(r io.ReadSeeker, bi *BoxInfo, trexs map[uint32]*Trex) ([]*Segment, error) {
 	trafs, err := ExtractBox(r, bi, BoxPath{BoxTypeTraf()})
 	if err != nil {
 		return nil, err
@@ -508,7 +524,7 @@ func probeMoof(r io.ReadSeeker, bi *BoxInfo) ([]*Segment, error) {
 
 	segments := make([]*Segment, 0, len(trafs))
 	for _, traf := range trafs {
-		segment, err := probeTraf(r, traf)
+		segment, err := probeTraf(r, traf, trexs)
 		if err != nil {
 			return nil, err
 		}
@@ -518,7 +534,7 @@ func probeMoof(r io.ReadSeeker, bi *BoxInfo) ([]*Segment, error) {
 	return segments, nil
 }
 
-func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
+func probeTraf(r io.ReadSeeker, bi *BoxInfo, trexs map[uint32]*Trex) (*Segment, error) {
 	bips, err := ExtractBoxesWithPayload(r, bi, []BoxPath{
 		{BoxTypeTfhd()},
 		{BoxTypeTfdt()},
@@ -548,7 +564,19 @@ func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
 		return nil, errors.New("tfhd not found")
 	}
 	segment.TrackID = tfhd.TrackID
-	segment.DefaultSampleDuration = tfhd.DefaultSampleDuration
+
+	var defaultSampleDuration, defaultSampleSize uint32
+	if trex := trexs[tfhd.TrackID]; trex != nil {
+		defaultSampleDuration = trex.DefaultSampleDuration
+		defaultSampleSize = trex.DefaultSampleSize
+	}
+	if tfhd.CheckFlag(TfhdDefaultSampleDurationPresent) {
+		defaultSampleDuration = tfhd.DefaultSampleDuration
+	}
+	if tfhd.CheckFlag(TfhdDefaultSampleSizePresent) {
+		defaultSampleSize = tfhd.DefaultSampleSize
+	}
+	segment.DefaultSampleDuration = defaultSampleDuration
 
 	if tfdt != nil {
 		if tfdt.Version == 0 {
@@ -564,22 +592,22 @@ func probeTraf(r io.ReadSeeker, bi *BoxInfo) (*Segment, error) {
 
 		if trun.CheckFlag(0x000200) {
 			for ei := range trun.Entries {
-				segment.Size += trun.Entries[ei].SampleSize
+				segment.Size += uint64(trun.Entries[ei].SampleSize)
 			}
 		} else {
-			segment.Size += tfhd.DefaultSampleSize * trun.SampleCount
+			segment.Size += uint64(defaultSampleSize) * uint64(trun.SampleCount)
 		}
 
 		for ei := range trun.Entries {
-			offset := int32(segment.Duration) + int32(trun.GetSampleCompositionTimeOffset(ei))
+			offset := int64(segment.Duration) + trun.GetSampleCompositionTimeOffset(ei)
 			if !hasSample || offset < segment.CompositionTimeOffset {
 				segment.CompositionTimeOffset = offset
 				hasSample = true
 			}
 			if trun.CheckFlag(0x000100) {
-				segment.Duration += trun.Entries[ei].SampleDuration
+				segment.Duration += uint64(trun.Entries[ei].SampleDuration)
 			} else {
-				segment.Duration += tfhd.DefaultSampleDuration
+				segment.Duration += uint64(defaultSampleDuration)
 			}
 		}
 	}
@@ -683,8 +711,8 @@ func (segments Segments) GetBitrate(trackID uint32, timescale uint32) uint64 {
 	var totalDuration uint64
 	for _, segment := range segments {
 		if segment.TrackID == trackID {
-			totalSize += uint64(segment.Size)
-			totalDuration += uint64(segment.Duration)
+			totalSize += segment.Size
+			totalDuration += segment.Duration
 		}
 	}
 	if totalDuration == 0 {
@@ -697,7 +725,7 @@ func (segments Segments) GetMaxBitrate(trackID uint32, timescale uint32) uint64 
 	var maxBitrate uint64
 	for _, segment := range segments {
 		if segment.TrackID == trackID && segment.Duration != 0 {
-			bitrate := 8 * uint64(segment.Size) * uint64(timescale) / uint64(segment.Duration)
+			bitrate := 8 * segment.Size * uint64(timescale) / segment.Duration
 			if bitrate > maxBitrate {
 				maxBitrate = bitrate
 			}
