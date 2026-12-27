@@ -1,6 +1,10 @@
 package mp4
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/abema/go-mp4/internal/bitio"
+)
 
 /*************************** esds ****************************/
 
@@ -37,7 +41,13 @@ type Descriptor struct {
 	ESDescriptor            *ESDescriptor            `mp4:"2,extend,opt=dynamic"`
 	DecoderConfigDescriptor *DecoderConfigDescriptor `mp4:"3,extend,opt=dynamic"`
 	Data                    []byte                   `mp4:"4,size=8,opt=dynamic,len=dynamic"`
+
+	// sizeLength is the number of bytes which encoded Size in the unmarshalled box.
+	// It is zero for 4 bytes, which is also the default for marshalling.
+	sizeLength uint8
 }
+
+const defaultDescriptorSizeLength = 4
 
 // GetFieldLength returns length of dynamic field
 func (ds *Descriptor) GetFieldLength(name string, ctx Context) uint {
@@ -57,6 +67,48 @@ func (ds *Descriptor) IsOptFieldEnabled(name string, ctx Context) bool {
 	default:
 		return name == "Data"
 	}
+}
+
+func (ds *Descriptor) OnReadField(name string, r bitio.ReadSeeker, leftBits uint64, ctx Context) (rbits uint64, override bool, err error) {
+	if name != "Size" {
+		return 0, false, nil
+	}
+	ds.Size = 0
+	for {
+		octet, err := r.ReadBits(8)
+		if err != nil {
+			return 0, false, err
+		}
+		rbits += 8
+		ds.Size = ds.Size<<7 | uint32(octet[0]&0x7f)
+		if octet[0]&0x80 == 0 {
+			break
+		}
+	}
+	ds.sizeLength = 0
+	if length := rbits / 8; length < defaultDescriptorSizeLength {
+		ds.sizeLength = uint8(length)
+	}
+	return rbits, true, nil
+}
+
+// OnWriteField writes Size with as many bytes as it was read with, because
+// the size of the enclosing descriptor includes them.
+func (ds *Descriptor) OnWriteField(name string, w bitio.Writer, ctx Context) (wbits uint64, override bool, err error) {
+	if name != "Size" || ds.sizeLength == 0 || ds.Size>>(7*ds.sizeLength) != 0 {
+		return 0, false, nil
+	}
+	for i := int(ds.sizeLength) - 1; i >= 0; i-- {
+		octet := byte(ds.Size>>(7*i)) & 0x7f
+		if i != 0 {
+			octet |= 0x80
+		}
+		if err := w.WriteBits([]byte{octet}, 8); err != nil {
+			return 0, false, err
+		}
+		wbits += 8
+	}
+	return wbits, true, nil
 }
 
 // StringifyField returns field value as string

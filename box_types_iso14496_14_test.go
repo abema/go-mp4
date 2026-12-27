@@ -155,3 +155,54 @@ func TestBoxTypesISO14496_14(t *testing.T) {
 		})
 	}
 }
+
+func TestEsdsKeepsDescriptorSizeLength(t *testing.T) {
+	testCases := []struct {
+		name string
+		bin  []byte
+	}{
+		{
+			name: "1 byte",
+			bin: []byte{
+				0, 0x00, 0x00, 0x00, // version & flags
+				0x03, 0x19, 0x00, 0x00, 0x00, // ESDescr
+				0x04, 0x11, 0x40, 0x15, 0x05, 0xb8, 0xd8, 0x00, 0x01, 0x77, 0x00, 0x00, 0x00, 0x00, 0x00, // DecoderConfigDescr
+				0x05, 0x02, 0x11, 0x90, // DecSpecificInfo
+				0x06, 0x01, 0x02, // SLConfigDescr
+			},
+		},
+		{
+			name: "1 to 4 bytes",
+			bin: []byte{
+				0, 0x00, 0x00, 0x00, // version & flags
+				0x03, 0x80, 0x1e, 0x00, 0x00, 0x00, // ESDescr
+				0x04, 0x80, 0x80, 0x11, 0x40, 0x15, 0x05, 0xb8, 0xd8, 0x00, 0x01, 0x77, 0x00, 0x00, 0x00, 0x00, 0x00, // DecoderConfigDescr
+				0x05, 0x02, 0x11, 0x90, // DecSpecificInfo
+				0x06, 0x80, 0x80, 0x80, 0x01, 0x02, // SLConfigDescr
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var esds Esds
+			n, err := Unmarshal(bytes.NewReader(tc.bin), uint64(len(tc.bin)), &esds, Context{})
+			require.NoError(t, err)
+			assert.Equal(t, uint64(len(tc.bin)), n)
+			require.Len(t, esds.Descriptors, 4)
+
+			var buf bytes.Buffer
+			n, err = Marshal(&buf, &esds, Context{})
+			require.NoError(t, err)
+			assert.Equal(t, uint64(len(tc.bin)), n)
+			assert.Equal(t, tc.bin, buf.Bytes())
+
+			// a size which no longer fits is written with the default length
+			esds.Descriptors[2].Data = make([]byte, 0x80)
+			esds.Descriptors[2].Size = 0x80
+			buf.Reset()
+			_, err = Marshal(&buf, &esds, Context{})
+			require.NoError(t, err)
+			assert.Contains(t, buf.String(), "\x05\x80\x80\x81\x00")
+		})
+	}
+}
