@@ -263,3 +263,47 @@ func TestExtractDescendantBox(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, len(descs))
 }
+
+func TestExtractBoxWithPayload_Context(t *testing.T) {
+	open := func(t *testing.T, name string) *os.File {
+		f, err := os.Open("./testdata/" + name)
+		require.NoError(t, err)
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+
+	t.Run("data under ilst", func(t *testing.T) {
+		f := open(t, "sample.mp4")
+		toolPath := BoxPath{BoxTypeUdta(), BoxTypeMeta(), BoxTypeIlst(), {0xA9, 't', 'o', 'o'}, BoxTypeData()}
+
+		bs, err := ExtractBoxWithPayload(f, nil, append(BoxPath{BoxTypeMoov()}, toolPath...))
+		require.NoError(t, err)
+		require.Len(t, bs, 1)
+		want := &Data{DataType: DataTypeStringUTF8, Data: []byte("Lavf58.29.100")}
+		assert.Equal(t, want, bs[0].Payload)
+
+		// extracting relative to a parent gives the same result
+		moov, err := ExtractBox(f, nil, BoxPath{BoxTypeMoov()})
+		require.NoError(t, err)
+		require.Len(t, moov, 1)
+		bs, err = ExtractBoxWithPayload(f, moov[0], toolPath)
+		require.NoError(t, err)
+		require.Len(t, bs, 1)
+		assert.Equal(t, want, bs[0].Payload)
+	})
+
+	t.Run("mp4a of QuickTime file", func(t *testing.T) {
+		f := open(t, "sample_qt.mp4")
+		mp4aPath := BoxPath{BoxTypeMoov(), BoxTypeTrak(), BoxTypeMdia(), BoxTypeMinf(), BoxTypeStbl(), BoxTypeStsd(), BoxTypeMp4a()}
+
+		bs, err := ExtractBoxWithPayload(f, nil, mp4aPath)
+		require.NoError(t, err)
+		require.Len(t, bs, 1)
+		assert.Len(t, bs[0].Payload.(*AudioSampleEntry).QuickTimeData, 16)
+
+		bs, err = ExtractBoxWithPayload(f, nil, append(mp4aPath, BoxTypeWave(), BoxTypeMp4a()))
+		require.NoError(t, err)
+		require.Len(t, bs, 1)
+		assert.Equal(t, []byte{0, 0, 0, 0}, bs[0].Payload.(*AudioSampleEntry).QuickTimeData)
+	})
+}
