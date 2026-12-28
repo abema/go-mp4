@@ -1123,6 +1123,39 @@ func (mvhd *Mvhd) GetRateInt() int16 {
 	return int16(mvhd.Rate >> 16)
 }
 
+/*************************** prft ****************************/
+
+func BoxTypePrft() BoxType { return StrToBoxType("prft") }
+
+func init() {
+	AddBoxDef(&Prft{}, 0, 1)
+}
+
+// Prft is the ISOBMFF Producer Reference Time Box.
+type Prft struct {
+	FullBox          `mp4:"0,extend"`
+	ReferenceTrackID uint32 `mp4:"1,size=32"`
+	NTPTimestamp     uint64 `mp4:"2,size=64"`
+	MediaTimeV0      uint32 `mp4:"3,size=32,ver=0"`
+	MediaTimeV1      uint64 `mp4:"4,size=64,ver=1"`
+}
+
+func (*Prft) GetType() BoxType {
+	return BoxTypePrft()
+}
+
+// GetMediaTime returns the media timestamp in units of the reference track.
+func (prft *Prft) GetMediaTime() uint64 {
+	switch prft.GetVersion() {
+	case 0:
+		return uint64(prft.MediaTimeV0)
+	case 1:
+		return prft.MediaTimeV1
+	default:
+		return 0
+	}
+}
+
 /*************************** saio ****************************/
 
 func BoxTypeSaio() BoxType { return StrToBoxType("saio") }
