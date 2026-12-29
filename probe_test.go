@@ -641,6 +641,27 @@ func TestDetectAACProfile(t *testing.T) {
 	}
 }
 
+func TestBitrateLargeTimescale(t *testing.T) {
+	// Ten minutes at 40 Mbit/s with timestamps in nanoseconds. The byte
+	// count fits in uint32, but multiplying by 8 and the timescale overflows uint64.
+	const timescale = 1000000000
+	var samples Samples
+	for i := 0; i < 600; i++ {
+		samples = append(samples, &Sample{Size: 5000000, TimeDelta: timescale})
+	}
+	segments := Segments{{TrackID: 1, Size: 3000000000, Duration: 600 * timescale}}
+	const want = uint64(40000000)
+	assert.Equal(t, want, samples.GetBitrate(timescale))
+	assert.Equal(t, want, samples.GetMaxBitrate(timescale, 600*timescale))
+	assert.Equal(t, want, segments.GetBitrate(1, timescale))
+	assert.Equal(t, want, segments.GetMaxBitrate(1, timescale))
+}
+
+func TestBitrateOutOfRange(t *testing.T) {
+	segments := Segments{{TrackID: 1, Size: 3000000000, Duration: 1}}
+	assert.Equal(t, ^uint64(0), segments.GetBitrate(1, 1000000000))
+}
+
 func TestSamplesGetBitrate(t *testing.T) {
 	assert.Equal(t, uint64(0), Samples{}.GetBitrate(100))
 
