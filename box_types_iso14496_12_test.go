@@ -910,6 +910,39 @@ func TestBoxTypesISO14496_12(t *testing.T) {
 				`NextTrackID=2882400001`,
 		},
 		{
+			name: "prft: version 0",
+			src: &Prft{
+				ReferenceTrackID: 7,
+				NTPTimestamp:     0x8000000040000000,
+				MediaTimeV0:      0xf0000001,
+			},
+			dst: &Prft{},
+			bin: []byte{
+				0, 0, 0, 0, // version and flags
+				0, 0, 0, 7, // reference track
+				0x80, 0, 0, 0, 0x40, 0, 0, 0, // NTP timestamp
+				0xf0, 0, 0, 1, // media time
+			},
+			str: `Version=0 Flags=0x000000 ReferenceTrackID=7 NTPTimestamp=9223372037928517632 MediaTimeV0=4026531841`,
+		},
+		{
+			name: "prft: version 1",
+			src: &Prft{
+				FullBox:          FullBox{Version: 1, Flags: [3]byte{0, 0, 0x18}},
+				ReferenceTrackID: 1,
+				NTPTimestamp:     0x83aa7e8000000000,
+				MediaTimeV1:      0x100002000,
+			},
+			dst: &Prft{},
+			bin: []byte{
+				1, 0, 0, 0x18, // version and flags
+				0, 0, 0, 1, // reference track
+				0x83, 0xaa, 0x7e, 0x80, 0, 0, 0, 0, // NTP timestamp
+				0, 0, 0, 1, 0, 0, 0x20, 0, // media time
+			},
+			str: `Version=1 Flags=0x000018 ReferenceTrackID=1 NTPTimestamp=9487534653230284800 MediaTimeV1=4294975488`,
+		},
+		{
 			name: "saio: version 0: no aux info type",
 			src: &Saio{
 				FullBox: FullBox{
@@ -3290,6 +3323,13 @@ func TestGetters(t *testing.T) {
 		sidx.SetVersion(1)
 		assert.EqualValues(t, uint64(math.MaxUint64), sidx.GetEarliestPresentationTime())
 		assert.EqualValues(t, uint64(math.MaxUint64)-1, sidx.GetFirstOffset())
+	})
+
+	t.Run("prft", func(t *testing.T) {
+		prft := &Prft{MediaTimeV0: math.MaxUint32, MediaTimeV1: math.MaxUint64}
+		assert.Equal(t, uint64(math.MaxUint32), prft.GetMediaTime())
+		prft.SetVersion(1)
+		assert.Equal(t, uint64(math.MaxUint64), prft.GetMediaTime())
 	})
 
 	t.Run("tfdt", func(t *testing.T) {
