@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math/bits"
 
 	"github.com/abema/go-mp4/internal/bitio"
 )
@@ -661,6 +662,19 @@ func FindIDRFrames(r io.ReadSeeker, trackInfo *TrackInfo) ([]int, error) {
 	return idxs, nil
 }
 
+func calcBitrate(size, duration uint64, timescale uint32) uint64 {
+	if duration == 0 {
+		return 0
+	}
+	// The numerator can exceed 64 bits even when the bitrate fits.
+	hi, lo := bits.Mul64(size, 8*uint64(timescale))
+	if hi >= duration {
+		return ^uint64(0) // The bitrate itself exceeds uint64.
+	}
+	rate, _ := bits.Div64(hi, lo, duration)
+	return rate
+}
+
 func (samples Samples) GetBitrate(timescale uint32) uint64 {
 	var totalSize uint64
 	var totalDuration uint64
@@ -668,10 +682,7 @@ func (samples Samples) GetBitrate(timescale uint32) uint64 {
 		totalSize += uint64(sample.Size)
 		totalDuration += uint64(sample.TimeDelta)
 	}
-	if totalDuration == 0 {
-		return 0
-	}
-	return 8 * totalSize * uint64(timescale) / totalDuration
+	return calcBitrate(totalSize, totalDuration, timescale)
 }
 
 func (samples Samples) GetMaxBitrate(timescale uint32, timeDelta uint64) uint64 {
@@ -692,11 +703,8 @@ func (samples Samples) GetMaxBitrate(timescale uint32, timeDelta uint64) uint64 
 				break
 			}
 		}
-		if duration != 0 {
-			bitrate := 8 * size * uint64(timescale) / duration
-			if bitrate > maxBitrate {
-				maxBitrate = bitrate
-			}
+		if bitrate := calcBitrate(size, duration, timescale); bitrate > maxBitrate {
+			maxBitrate = bitrate
 		}
 		for {
 			size -= uint64(samples[begin].Size)
@@ -719,17 +727,14 @@ func (segments Segments) GetBitrate(trackID uint32, timescale uint32) uint64 {
 			totalDuration += segment.Duration
 		}
 	}
-	if totalDuration == 0 {
-		return 0
-	}
-	return 8 * totalSize * uint64(timescale) / totalDuration
+	return calcBitrate(totalSize, totalDuration, timescale)
 }
 
 func (segments Segments) GetMaxBitrate(trackID uint32, timescale uint32) uint64 {
 	var maxBitrate uint64
 	for _, segment := range segments {
-		if segment.TrackID == trackID && segment.Duration != 0 {
-			bitrate := 8 * segment.Size * uint64(timescale) / segment.Duration
+		if segment.TrackID == trackID {
+			bitrate := calcBitrate(segment.Size, segment.Duration, timescale)
 			if bitrate > maxBitrate {
 				maxBitrate = bitrate
 			}
