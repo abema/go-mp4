@@ -1123,6 +1123,23 @@ func (mvhd *Mvhd) GetRateInt() int16 {
 	return int16(mvhd.Rate >> 16)
 }
 
+/*************************** nmhd ****************************/
+
+func BoxTypeNmhd() BoxType { return StrToBoxType("nmhd") }
+
+func init() {
+	AddBoxDef(&Nmhd{}, 0)
+}
+
+// Nmhd is the ISOBMFF Null Media Header Box.
+type Nmhd struct {
+	FullBox `mp4:"0,extend"`
+}
+
+func (*Nmhd) GetType() BoxType {
+	return BoxTypeNmhd()
+}
+
 /*************************** prft ****************************/
 
 func BoxTypePrft() BoxType { return StrToBoxType("prft") }
