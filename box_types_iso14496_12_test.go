@@ -910,6 +910,13 @@ func TestBoxTypesISO14496_12(t *testing.T) {
 				`NextTrackID=2882400001`,
 		},
 		{
+			name: "nmhd",
+			src:  &Nmhd{},
+			dst:  &Nmhd{},
+			bin:  []byte{0, 0, 0, 0},
+			str:  `Version=0 Flags=0x000000`,
+		},
+		{
 			name: "prft: version 0",
 			src: &Prft{
 				ReferenceTrackID: 7,
@@ -2991,6 +2998,11 @@ func TestBoxTypesISO14496_12(t *testing.T) {
 			assert.Equal(t, tc.str, str)
 		})
 	}
+}
+
+func TestNmhdUnsupportedVersion(t *testing.T) {
+	_, _, err := UnmarshalAny(bytes.NewReader([]byte{1, 0, 0, 0}), StrToBoxType("nmhd"), 4, Context{})
+	assert.Equal(t, ErrUnsupportedBoxVersion, err)
 }
 
 func TestFtypCompatibleBrands(t *testing.T) {
