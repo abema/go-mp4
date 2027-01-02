@@ -2411,6 +2411,41 @@ func TestBoxTypesISO14496_12(t *testing.T) {
 			str: `Version=0 Flags=0x000000 SampleSize=0 SampleCount=2 EntrySize=[19088743, 591751049]`,
 		},
 		{
+			name: "stz2: empty",
+			src:  &Stz2{FieldSize: 8, EntrySize: []uint32{}},
+			dst:  &Stz2{},
+			bin:  []byte{0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0},
+			str:  `Version=0 Flags=0x000000 FieldSize=8 SampleCount=0 EntrySize=[]`,
+		},
+		{
+			name: "stz2: 4-bit odd count",
+			src:  &Stz2{FieldSize: 4, SampleCount: 3, EntrySize: []uint32{1, 15, 10}},
+			dst:  &Stz2{},
+			bin:  []byte{0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 3, 0x1f, 0xa0},
+			str:  `Version=0 Flags=0x000000 FieldSize=4 SampleCount=3 EntrySize=[1, 15, 10]`,
+		},
+		{
+			name: "stz2: 4-bit even count",
+			src:  &Stz2{FieldSize: 4, SampleCount: 2, EntrySize: []uint32{15, 2}},
+			dst:  &Stz2{},
+			bin:  []byte{0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 2, 0xf2},
+			str:  `Version=0 Flags=0x000000 FieldSize=4 SampleCount=2 EntrySize=[15, 2]`,
+		},
+		{
+			name: "stz2: 8-bit even count",
+			src:  &Stz2{FieldSize: 8, SampleCount: 2, EntrySize: []uint32{1, 255}},
+			dst:  &Stz2{},
+			bin:  []byte{0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 2, 0x01, 0xff},
+			str:  `Version=0 Flags=0x000000 FieldSize=8 SampleCount=2 EntrySize=[1, 255]`,
+		},
+		{
+			name: "stz2: 16-bit even count",
+			src:  &Stz2{FieldSize: 16, SampleCount: 2, EntrySize: []uint32{258, 65535}},
+			dst:  &Stz2{},
+			bin:  []byte{0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 2, 0x01, 0x02, 0xff, 0xff},
+			str:  `Version=0 Flags=0x000000 FieldSize=16 SampleCount=2 EntrySize=[258, 65535]`,
+		},
+		{
 			name: "stts",
 			src: &Stts{
 				FullBox: FullBox{
@@ -2991,6 +3026,24 @@ func TestBoxTypesISO14496_12(t *testing.T) {
 			assert.Equal(t, tc.str, str)
 		})
 	}
+}
+
+func TestStz2InvalidSize(t *testing.T) {
+	for _, width := range []byte{0, 12, 32} {
+		data := []byte{0, 0, 0, 0, 0, 0, 0, width, 0, 0, 0, 0}
+		_, err := Unmarshal(bytes.NewReader(data), uint64(len(data)), &Stz2{}, Context{})
+		assert.Error(t, err)
+		_, err = Marshal(io.Discard, &Stz2{FieldSize: width}, Context{})
+		assert.Error(t, err)
+	}
+
+	// The second sample would extend past the end of the box.
+	data := []byte{0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 2, 1}
+	_, err := Unmarshal(bytes.NewReader(data), uint64(len(data)), &Stz2{}, Context{})
+	assert.Error(t, err)
+
+	_, err = Marshal(io.Discard, &Stz2{FieldSize: 4, SampleCount: 1, EntrySize: []uint32{16}}, Context{})
+	assert.Error(t, err)
 }
 
 func TestFtypCompatibleBrands(t *testing.T) {
