@@ -221,6 +221,7 @@ func probeTrak(r io.ReadSeeker, bi *BoxInfo) (*Track, error) {
 		{BoxTypeMdia(), BoxTypeMinf(), BoxTypeStbl(), BoxTypeCtts()},
 		{BoxTypeMdia(), BoxTypeMinf(), BoxTypeStbl(), BoxTypeStsc()},
 		{BoxTypeMdia(), BoxTypeMinf(), BoxTypeStbl(), BoxTypeStsz()},
+		{BoxTypeMdia(), BoxTypeMinf(), BoxTypeStbl(), BoxTypeStz2()},
 	})
 	if err != nil {
 		return nil, err
@@ -236,7 +237,8 @@ func probeTrak(r io.ReadSeeker, bi *BoxInfo) (*Track, error) {
 	var stts *Stts
 	var stsc *Stsc
 	var ctts *Ctts
-	var stsz *Stsz
+	var sampleSize uint32
+	var entrySizes []uint32
 	var co64 *Co64
 	for _, bip := range bips {
 		switch bip.Info.Type {
@@ -274,7 +276,11 @@ func probeTrak(r io.ReadSeeker, bi *BoxInfo) (*Track, error) {
 		case BoxTypeCtts():
 			ctts = bip.Payload.(*Ctts)
 		case BoxTypeStsz():
-			stsz = bip.Payload.(*Stsz)
+			stsz := bip.Payload.(*Stsz)
+			sampleSize = stsz.SampleSize
+			entrySizes = stsz.EntrySize
+		case BoxTypeStz2():
+			entrySizes = bip.Payload.(*Stz2).EntrySize
 		case BoxTypeCo64():
 			co64 = bip.Payload.(*Co64)
 		}
@@ -381,16 +387,14 @@ func probeTrak(r io.ReadSeeker, bi *BoxInfo) (*Track, error) {
 		}
 	}
 
-	if stsz != nil {
-		if stsz.SampleSize != 0 {
-			// all samples have the same size and the table is empty
-			for i := range track.Samples {
-				track.Samples[i].Size = stsz.SampleSize
-			}
-		} else {
-			for i := 0; i < len(stsz.EntrySize) && i < len(track.Samples); i++ {
-				track.Samples[i].Size = stsz.EntrySize[i]
-			}
+	if sampleSize != 0 {
+		// All samples have the same size and the table is empty.
+		for i := range track.Samples {
+			track.Samples[i].Size = sampleSize
+		}
+	} else {
+		for i := 0; i < len(entrySizes) && i < len(track.Samples); i++ {
+			track.Samples[i].Size = entrySizes[i]
 		}
 	}
 

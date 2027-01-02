@@ -2,6 +2,7 @@ package mp4
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"os"
 	"testing"
@@ -75,6 +76,41 @@ func TestProbe(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, idxs, 1)
 	assert.Equal(t, 0, idxs[0])
+}
+
+func TestProbeCompactSampleSizes(t *testing.T) {
+	data, err := os.ReadFile("./testdata/sample.mp4")
+	require.NoError(t, err)
+	want, err := Probe(bytes.NewReader(data))
+	require.NoError(t, err)
+
+	// Replace the video track's 32-bit sizes with the same 16-bit values.
+	// Fill the space saved with a free box to keep all offsets unchanged.
+	i := bytes.Index(data, []byte("stsz"))
+	require.GreaterOrEqual(t, i, 4)
+	box := data[i-4:]
+	samples := want.Tracks[0].Samples
+	oldSize := int(binary.BigEndian.Uint32(box))
+	require.Equal(t, 20+4*len(samples), oldSize)
+	newSize := 20 + 2*len(samples)
+	require.GreaterOrEqual(t, oldSize-newSize, 8)
+	binary.BigEndian.PutUint32(box, uint32(newSize))
+	copy(box[4:], "stz2")
+	box[15] = 16
+	for j, sample := range samples {
+		require.LessOrEqual(t, sample.Size, uint32(65535))
+		binary.BigEndian.PutUint16(box[20+2*j:], uint16(sample.Size))
+	}
+	binary.BigEndian.PutUint32(box[newSize:], uint32(oldSize-newSize))
+	copy(box[newSize+4:], "free")
+
+	r := bytes.NewReader(data)
+	got, err := Probe(r)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	idxs, err := FindIDRFrames(r, got.Tracks[0])
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, idxs)
 }
 
 func TestProbeConstantSampleSize(t *testing.T) {

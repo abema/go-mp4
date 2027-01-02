@@ -17,6 +17,7 @@ func ShouldHasNoChildren(boxType mp4.BoxType) bool {
 		boxType == mp4.BoxTypeStts() ||
 		boxType == mp4.BoxTypeStss() ||
 		boxType == mp4.BoxTypeStsz() ||
+		boxType == mp4.BoxTypeStz2() ||
 		boxType == mp4.BoxTypeTfra() ||
 		boxType == mp4.BoxTypeTrun()
 }

@@ -1992,6 +1992,75 @@ func (stsz *Stsz) GetFieldLength(name string, ctx Context) uint {
 	panic(fmt.Errorf("invalid name of dynamic-length field: boxType=stsz fieldName=%s", name))
 }
 
+/*************************** stz2 ****************************/
+
+func BoxTypeStz2() BoxType { return StrToBoxType("stz2") }
+
+func init() {
+	AddBoxDef(&Stz2{}, 0)
+}
+
+// Stz2 is the Compact Sample Size Box (ISO/IEC 14496-12, 8.7.3.3).
+type Stz2 struct {
+	FullBox     `mp4:"0,extend"`
+	Reserved    uint32   `mp4:"1,size=24,const=0"`
+	FieldSize   uint8    `mp4:"2,size=8,dec"`
+	SampleCount uint32   `mp4:"3,size=32"`
+	EntrySize   []uint32 `mp4:"4,size=dynamic,len=dynamic"`
+	Padding     uint8    `mp4:"5,size=4,opt=dynamic,const=0"`
+}
+
+func (*Stz2) GetType() BoxType {
+	return BoxTypeStz2()
+}
+
+func (stz2 *Stz2) GetFieldSize(name string, ctx Context) uint {
+	return uint(stz2.FieldSize)
+}
+
+func (stz2 *Stz2) GetFieldLength(name string, ctx Context) uint {
+	return uint(stz2.SampleCount)
+}
+
+func (stz2 *Stz2) IsOptFieldEnabled(name string, ctx Context) bool {
+	// The low nibble of the last byte pads an odd number of 4-bit sizes.
+	return name == "Padding" && stz2.FieldSize == 4 && stz2.SampleCount%2 != 0
+}
+
+func (stz2 *Stz2) checkFieldSize() error {
+	switch stz2.FieldSize {
+	case 4, 8, 16:
+		return nil
+	}
+	return fmt.Errorf("invalid stz2 field size: %d", stz2.FieldSize)
+}
+
+func (stz2 *Stz2) OnReadField(name string, r bitio.ReadSeeker, leftBits uint64, ctx Context) (uint64, bool, error) {
+	if name == "EntrySize" {
+		if err := stz2.checkFieldSize(); err != nil {
+			return 0, false, err
+		}
+		if uint64(stz2.SampleCount)*uint64(stz2.FieldSize) > leftBits {
+			return 0, false, errors.New("not enough bits for stz2 sample sizes")
+		}
+	}
+	return 0, false, nil
+}
+
+func (stz2 *Stz2) OnWriteField(name string, w bitio.Writer, ctx Context) (uint64, bool, error) {
+	if name == "EntrySize" {
+		if err := stz2.checkFieldSize(); err != nil {
+			return 0, false, err
+		}
+		for _, size := range stz2.EntrySize {
+			if size >= 1<<stz2.FieldSize {
+				return 0, false, fmt.Errorf("stz2 sample size %d exceeds %d bits", size, stz2.FieldSize)
+			}
+		}
+	}
+	return 0, false, nil
+}
+
 /*************************** stts ****************************/
 
 func BoxTypeStts() BoxType { return StrToBoxType("stts") }
